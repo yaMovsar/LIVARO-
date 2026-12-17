@@ -1060,7 +1060,7 @@ VIEWS.client = ([id]) => {
   const paid = DB.payments.filter(p => p.clientId === id && p.status === 'received').reduce((s, p) => s + p.amount, 0);
   let run = c.opening || 0; const rows = m.map(x => { run += x.amt; return [x, run]; }).reverse();
   return '<div class="head"><div><div class="crumb"><a href="#/clients">Клиенты и баланс</a> / Карточка</div><h1>' + esc(c.name) + '</h1>' + (c.phone || c.note ? '<div class="hint" style="font-size:14px;margin-top:4px">' + esc([c.phone, c.note].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>' +
-    '<div class="btns">' + rareBtns('<button class="btn" data-act="client-edit" data-id="' + c.id + '">Изменить</button>') + '<button class="btn" data-act="pay-new" data-id="' + c.id + '">Принять оплату</button><button class="btn pri" data-act="order-for" data-id="' + c.id + '">Оформить заказ</button>' +
+    '<div class="btns">' + rareBtns('<button class="btn" data-act="client-edit" data-id="' + c.id + '">Изменить</button>') + '<button class="btn" data-act="statement" data-id="' + esc(c.id) + '">Выписка</button><button class="btn" data-act="pay-new" data-id="' + c.id + '">Принять оплату</button><button class="btn pri" data-act="order-for" data-id="' + c.id + '">Оформить заказ</button>' +
     rareBtns('<span style="width:1px;height:28px;background:var(--line)"></span><button class="btn danger" data-act="client-del" data-id="' + c.id + '">Удалить</button>') + moreBtn('class="rare"') + '</div></div>' +
     '<div class="tiles">' + tile('Баланс сейчас', '<span class="' + (b > 0 ? 'adv' : b < 0 ? 'debt' : '') + '">' + balTxt(b) + '</span>', b < 0 ? 'клиент должен вам' : b > 0 ? 'деньги клиента у вас' : 'расчёты закрыты') +
     tile('Отгружено всего', rub(shippedSum), mine.length + ' ' + plural(mine.length, 'накладная', 'накладные', 'накладных')) + tile('Оплачено всего', rub(paid), 'полученные деньги') +
@@ -2991,6 +2991,108 @@ Object.assign(ACT, {
     } catch (e) { toast('Не удалось восстановить: ' + ((e && e.message) || '')); }
   }
 });
+
+/* Выписка: те же движения и знак остатка, что в карточке. */
+UI.statementRange = rangeOf('Месяц');
+ACT.statement = el => go('#/statement/' + el.dataset.id);
+VIEWS.statement = ([id]) => {
+  const c = client(id), r = UI.statementRange;
+  if (!c) return '<div class="card">Клиент не найден</div>';
+  let balanceNow = c.opening || 0, sales = 0, paid = 0;
+  const rows = [];
+  for (const m of moves(id)) {
+    if (r.from && m.date < r.from) { balanceNow += m.amt; continue; }
+    if (!inRange(m.date, r)) continue;
+    const before = balanceNow, order = m.kind === 'order';
+    balanceNow += m.amt;
+    if (order) sales -= m.amt; else paid += m.amt;
+    rows.push({ before, after: balanceNow, order, amount: Math.abs(m.amt), ref: m.ref,
+      date: ru(m.date), label: order ? 'Накладная № ' + esc(m.ref.no) : METHOD[m.ref.method] || 'Оплата' });
+  }
+  const opening = rows.length ? rows[0].before : balanceNow;
+  const line = (cls, ...values) => '<div class="st-line ' + cls + '">' +
+    values.map(v => '<span>' + v + '</span>').join('') + '</div>';
+  const footer = (label, amount) => line('st-total', label, balTxt(amount));
+  const pages = [], details = [], summaryCount = Math.max(1, Math.ceil(rows.length / 30));
+  // Бюджет листа в строках по 22px. Длинные накладные продолжаются с повтором номера.
+  let sheet;
+  function newSheet(m) {
+    sheet = { before: m.before, after: m.before, left: 36, html: '', sales: 0, paid: 0 };
+    details.push(sheet);
+  }
+  // Учитываем переносы длинных названий в высоте накладной.
+  const ctx = window.CanvasRenderingContext2D && document.createElement('canvas').getContext('2d');
+  if (ctx) ctx.font = 'bold 13px Arial';
+  function nameLines(text, width) {
+    const parts = [];
+    let part = '';
+    for (const word of String(text).split(/(\s+)/)) {
+      const fits = str => ctx ? ctx.measureText(str).width <= width : str.length * 12 <= width;
+      if (part && !fits(part + word)) { parts.push(part); part = ''; }
+      for (const ch of word) {
+        if (!fits(part + ch)) { parts.push(part); part = ''; }
+        part += ch;
+      }
+    }
+    parts.push(part);
+    return parts.map(esc);
+  }
+  for (const m of rows) {
+    const lines = [];
+    if (m.order) for (const g of m.ref.groups) {
+      if (!g.items.length) continue;
+      if (g.t && (g.items.length > 1 || g.t !== g.items[0].n))
+        nameLines(g.t, 500).forEach((name, i) => lines.push(line('st-group', name, i ? '' : rub(gsum(g)))));
+      for (const it of g.items) {
+        nameLines(it.n, 408).forEach((name, i) => lines.push(i ? line('st-item', name, '', '', '') :
+          line('st-item', name, fmt(it.q), it.p ? fmt(it.p) : 'входит', fmt(it.q * (it.p || 0)))));
+      }
+    }
+    const size = m.order ? lines.length + 2 : 2;
+    if (!sheet || sheet.left < Math.min(size, 36)) newSheet(m);
+    m.page = summaryCount + details.length;
+    if (!m.order) {
+      sheet.html += line('st-payment', m.date + ' · ' + m.label, '+ ' + rub(m.amount), balTxt(m.after));
+      sheet.left -= 2;
+      sheet.paid += m.amount;
+    } else {
+      let pos = 0;
+      do {
+        const end = Math.min(lines.length, pos + sheet.left - 2);
+        sheet.html += line('st-head', m.date + ' · ' + m.label + (pos ? ' · продолжение' : ''), 'Шт.', 'Цена', 'Сумма') +
+          lines.slice(pos, end).join('') + (end === lines.length ?
+          line('st-sub', 'Итого ' + rub(m.amount), balTxt(m.after)) : line('st-sub', 'Продолжение на следующем листе', ''));
+        sheet.left -= end - pos + 2;
+        pos = end;
+        if (pos < lines.length) newSheet(m);
+      } while (pos < lines.length);
+      sheet.sales += m.amount;
+    }
+    sheet.after = m.after;
+  }
+  for (let i = 0; i < summaryCount; i++) {
+    const part = rows.slice(i * 30, i * 30 + 30);
+    pages.push(['Выписка по клиенту', line('st-stats', 'На начало<br>' + balTxt(opening),
+      'Отгружено<br>' + rub(sales), 'Получено<br>' + rub(paid), 'На конец<br>' + balTxt(balanceNow)) +
+      (i ? line('st-sub', 'С предыдущего листа', balTxt(part[0].before)) : '') +
+      line('st-summary st-head', 'Дата', 'Операция', 'Отгружено', 'Получено', 'Остаток', 'Лист') +
+      part.map(m => line('st-summary' + (m.order ? '' : ' st-green'), m.date, m.label,
+        m.order ? fmt(m.amount) : '', m.order ? '' : fmt(m.amount), balTxt(m.after), m.page)).join('') +
+      (!rows.length ? '<p>За выбранный период отгрузок и полученных оплат нет.</p>' : '') +
+      (i === summaryCount - 1 ? footer('На конец периода', balanceNow) : footer('Перенос на следующий лист', part[part.length - 1].after))]);
+  }
+  details.forEach((s, i) => pages.push(['Отгрузки и оплаты',
+    line('st-sub', i ? 'С предыдущего листа' : 'На начало периода', balTxt(s.before)) + s.html +
+    line('st-sub', 'Отгружено за лист ' + rub(s.sales), 'Получено ' + rub(s.paid)) +
+    footer(i === details.length - 1 ? 'На конец периода' : 'Перенос на следующий лист', s.after)]));
+  return '<div class="head noprint"><div><a href="#/client/' + esc(id) + '">← ' + esc(c.name) +
+    '</a><h1>Выписка</h1></div><div class="btns">' + rangeButton(r, 'range-open', 'statementRange') +
+    '<button class="btn pri" data-act="print">Печать / Сохранить в PDF</button></div></div>' +
+    '<div class="noprint">В окне печати выберите «Сохранить как PDF», формат А4.</div>' +
+    '<div class="st-wrap">' + pages.map(([title, body], i) => '<section class="st-page">' +
+      line('st-brand', 'LIVARO', esc(c.name)) + line('st-title', title, esc(rangeLabel(r))) + body +
+      line('st-foot', 'Все суммы в рублях', 'Лист ' + (i + 1) + ' из ' + pages.length) + '</section>').join('') + '</div>';
+};
 
 /* ================= старт ================= */
 load();
