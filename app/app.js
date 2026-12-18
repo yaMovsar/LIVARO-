@@ -2995,7 +2995,9 @@ Object.assign(ACT, {
 /* Выписка: те же движения и знак остатка, что в карточке. */
 UI.statementRange = rangeOf('Месяц');
 ACT.statement = el => go('#/statement/' + el.dataset.id);
+CH['statement-items'] = el => { UI.statementItems = el.checked; render(); };
 VIEWS.statement = ([id]) => {
+  const compact = !UI.statementItems;
   const c = client(id), r = UI.statementRange;
   if (!c) return '<div class="card">Клиент не найден</div>';
   let balanceNow = c.opening || 0, sales = 0, paid = 0;
@@ -3014,15 +3016,17 @@ VIEWS.statement = ([id]) => {
     values.map(v => '<span>' + v + '</span>').join('') + '</div>';
   const footer = (label, amount) => line('st-total', label, balTxt(amount));
   const pages = [], details = [], summaryCount = Math.max(1, Math.ceil(rows.length / 30));
-  // Бюджет листа в строках по 22px. Длинные накладные продолжаются с повтором номера.
+  // Высоты в px совпадают со стилями выписки. Заголовок и итог резервируются на каждом листе.
+  const capacity = 792, rowHeight = compact ? 31 : 22;
+  const frame = compact ? 88 : 44, paymentHeight = compact ? 70 : 44;
   let sheet;
   function newSheet(m) {
-    sheet = { before: m.before, after: m.before, left: 36, html: '', sales: 0, paid: 0 };
+    sheet = { before: m.before, after: m.before, left: capacity, html: '', sales: 0, paid: 0 };
     details.push(sheet);
   }
   // Учитываем переносы длинных названий в высоте накладной.
   const ctx = window.CanvasRenderingContext2D && document.createElement('canvas').getContext('2d');
-  if (ctx) ctx.font = 'bold 13px Arial';
+  if (ctx) ctx.font = compact ? 'bold 15px Arial' : 'bold 13px Arial';
   function nameLines(text, width) {
     const parts = [];
     let part = '';
@@ -3041,6 +3045,16 @@ VIEWS.statement = ([id]) => {
     const lines = [];
     if (m.order) for (const g of m.ref.groups) {
       if (!g.items.length) continue;
+      if (compact) {
+        const first = g.items[0];
+        let title = (g.t || '').trim();
+        if (!title || /^Шкаф [0-9]+$/i.test(title))
+          title = first.n + (g.items.length > 1 ? ' (комплект)' : '');
+        if (g.items.length === 1 && first.q > 1) title += ' × ' + fmt(first.q);
+        nameLines(title, 490).forEach((name, i) =>
+          lines.push(line('st-model', name, i ? '' : rub(gsum(g)))));
+        continue;
+      }
       if (g.t && (g.items.length > 1 || g.t !== g.items[0].n))
         nameLines(g.t, 500).forEach((name, i) => lines.push(line('st-group', name, i ? '' : rub(gsum(g)))));
       for (const it of g.items) {
@@ -3048,21 +3062,26 @@ VIEWS.statement = ([id]) => {
           line('st-item', name, fmt(it.q), it.p ? fmt(it.p) : 'входит', fmt(it.q * (it.p || 0)))));
       }
     }
-    const size = m.order ? lines.length + 2 : 2;
-    if (!sheet || sheet.left < Math.min(size, 36)) newSheet(m);
+    const size = m.order ? lines.length * rowHeight + frame : paymentHeight;
+    if (!sheet || sheet.left < Math.min(size, capacity)) newSheet(m);
     m.page = summaryCount + details.length;
     if (!m.order) {
-      sheet.html += line('st-payment', m.date + ' · ' + m.label, '+ ' + rub(m.amount), balTxt(m.after));
-      sheet.left -= 2;
+      sheet.html += compact ?
+        line('st-receipt', m.date + ' · Оплата · ' + m.label, '+ ' + rub(m.amount) + '<br>' + balTxt(m.after)) :
+        line('st-payment', m.date + ' · ' + m.label, '+ ' + rub(m.amount), balTxt(m.after));
+      sheet.left -= paymentHeight;
       sheet.paid += m.amount;
     } else {
       let pos = 0;
       do {
-        const end = Math.min(lines.length, pos + sheet.left - 2);
-        sheet.html += line('st-head', m.date + ' · ' + m.label + (pos ? ' · продолжение' : ''), 'Шт.', 'Цена', 'Сумма') +
-          lines.slice(pos, end).join('') + (end === lines.length ?
-          line('st-sub', 'Итого ' + rub(m.amount), balTxt(m.after)) : line('st-sub', 'Продолжение на следующем листе', ''));
-        sheet.left -= end - pos + 2;
+        const end = Math.min(lines.length, pos + Math.floor((sheet.left - frame) / rowHeight));
+        const title = m.label + (pos ? ' · продолжение' : '');
+        sheet.html += (compact ? line('st-invoice', title, m.date) :
+          line('st-head', m.date + ' · ' + title, 'Шт.', 'Цена', 'Сумма')) + lines.slice(pos, end).join('');
+        const subtotal = compact ? 'st-invoice-total' : 'st-sub';
+        sheet.html += end === lines.length ? line(subtotal, 'Итого ' + rub(m.amount), balTxt(m.after)) :
+          line(subtotal, 'Продолжение на следующем листе', '');
+        sheet.left -= (end - pos) * rowHeight + frame;
         pos = end;
         if (pos < lines.length) newSheet(m);
       } while (pos < lines.length);
@@ -3087,6 +3106,7 @@ VIEWS.statement = ([id]) => {
     footer(i === details.length - 1 ? 'На конец периода' : 'Перенос на следующий лист', s.after)]));
   return '<div class="head noprint"><div><a href="#/client/' + esc(id) + '">← ' + esc(c.name) +
     '</a><h1>Выписка</h1></div><div class="btns">' + rangeButton(r, 'range-open', 'statementRange') +
+    '<label class="btn"><input type="checkbox" data-ch="statement-items"' + (compact ? '' : ' checked') + '> Состав шкафов</label>' +
     '<button class="btn pri" data-act="print">Печать / Сохранить в PDF</button></div></div>' +
     '<div class="noprint">В окне печати выберите «Сохранить как PDF», формат А4.</div>' +
     '<div class="st-wrap">' + pages.map(([title, body], i) => '<section class="st-page">' +

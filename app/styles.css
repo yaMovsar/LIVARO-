@@ -550,3 +550,11 @@ label.chk{display:flex;gap:8px;align-items:center;font-size:13.5px;cursor:pointe
   .st-page{margin:0}
   .st-page+.st-page{break-before:page}
 }
+
+/* Краткая детализация. Размеры для расчёта листа в VIEWS.statement. */
+.st-invoice,.st-invoice-total,.st-receipt,.st-model{padding:0 14px;font-size:15px}
+.st-invoice,.st-invoice-total,.st-receipt{font-weight:bold}
+.st-invoice{min-height:39px;margin-top:14px;background:#151b22;color:white;font-size:16px}
+.st-model{min-height:31px;border-bottom:1px solid #e8ebee}
+.st-invoice-total{min-height:35px;background:#edf1f4}
+.st-receipt{min-height:56px;margin-top:14px;background:#e2f4ec;color:#086753;line-height:21px}
