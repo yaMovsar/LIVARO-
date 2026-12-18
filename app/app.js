@@ -475,12 +475,12 @@ function cartHtml() {
   return C.groups.map((G, g) => {
     let h = '<div class="gbox' + (g === C.cur ? ' cur' : '') + '" data-act="gsel" data-g="' + g + '"><div class="ghead"><input class="inp" data-ch="gtitle" data-g="' + g + '" value="' + esc(G.t) + '" aria-label="Название группы">' +
       (g === C.cur ? '<span class="cur-tag">ТЕКУЩАЯ</span>' : '') + '<span class="gsum">' + rub(gsum(G)) + '</span>' +
-      (G.items.length ? '<button class="btn sm" data-act="tpl-save" data-g="' + g + '" title="Сохранить этот шкаф как шаблон">В шаблоны</button>' : '') + '<button class="x" data-act="gdel" data-g="' + g + '" aria-label="Удалить группу">×</button></div><table class="gt">';
+      (G.items.length ? '<button class="btn sm" data-act="multiply" data-g="' + g + '">Умножить</button><button class="btn sm" data-act="tpl-save" data-g="' + g + '" title="Сохранить этот шкаф как шаблон">В шаблоны</button>' : '') + '<button class="x" data-act="gdel" data-g="' + g + '" aria-label="Удалить группу">×</button></div><table class="gt">';
     if (!G.items.length) h += '<tr><td class="hint">Нажимайте товары в каталоге ' + catWhere() + ' — они добавятся сюда</td></tr>';
     G.items.forEach((it, i) => {
       // перетаскивание только за ручку ⠿ — чтобы правка цены мышкой не таскала строку
       h += '<tr data-drag="' + g + '|' + i + '"><td><div class="nmrow"><span class="handle" data-grip title="Потяните, чтобы поменять порядок или перенести в другой шкаф" aria-hidden="true">⠿</span><span>' + esc(it.n) + '</span></div>' + short(it.n) + '</td>' +
-        '<td style="white-space:nowrap;width:120px"><button class="qb" data-act="qty" data-g="' + g + '" data-i="' + i + '" data-d="-1" aria-label="Меньше">−</button> <b style="display:inline-block;min-width:22px;text-align:center">' + it.q + '</b> <button class="qb" data-act="qty" data-g="' + g + '" data-i="' + i + '" data-d="1" aria-label="Больше">+</button></td>' +
+        '<td style="white-space:nowrap;width:120px"><button class="qb" data-act="qty" data-g="' + g + '" data-i="' + i + '" data-d="-1" aria-label="Меньше">−</button> <input class="inp" style="width:54px;padding:4px;text-align:center" data-ch="quantity" data-g="' + g + '" data-i="' + i + '" inputmode="numeric" aria-label="Количество" value="' + it.q + '"> <button class="qb" data-act="qty" data-g="' + g + '" data-i="' + i + '" data-d="1" aria-label="Больше">+</button></td>' +
         '<td class="num" style="width:110px"><input class="inp pin" data-ch="price" data-g="' + g + '" data-i="' + i + '" value="' + fmt(it.p) + '" aria-label="Цена"></td>' +
         '<td class="num" style="width:92px">' + (it.p ? rub(it.q * it.p) : '<span class="muted">входит</span>') + '</td>' +
         '<td style="width:72px;white-space:nowrap"><button class="x" style="color:var(--ink2)" data-act="rep-open" data-g="' + g + '" data-i="' + i + '" aria-label="Заменить на другой товар" title="Заменить (например, зеркало на дверь)">⇄</button>' +
@@ -1100,7 +1100,32 @@ VIEWS.payments = () => {
 };
 
 /* ================= ОТЧЁТЫ ================= */
+function turnoverForecast(today) {
+  const ym = today.slice(0, 7), previous = prevMonth(ym);
+  const day = +today.slice(8), days = new Date(+ym.slice(0, 4), +ym.slice(5), 0).getDate();
+  let actual = 0, last = 0;
+  function add(date, total) {
+    if (!date || date > today) return;
+    if (date.slice(0, 7) === ym) actual += total || 0;
+    if (date.slice(0, 7) === previous) last += total || 0;
+  }
+  shipped().forEach(o => add(o.shipDate, o.total));
+  DB.installments.forEach(i => add(i.date, i.total));
+  const estimate = Math.round(actual * days / day);
+  const growth = last ? (estimate / last - 1) * 100 : null;
+  const card = (label, value, note) => '<div class="kpi"><div class="l">' + label +
+    '</div><div class="v">' + rub(value) + '</div><div class="h">' + note + '</div></div>';
+  return '<div class="head"><div><h1>Отчёты</h1>' + repTabs() + '</div></div>' +
+    '<h2>Прогноз оборота · ' + monthName(ym) + '</h2><div class="kpis">' +
+    card('К концу месяца', estimate, growth === null ? 'Нет продаж за прошлый месяц для сравнения' :
+      (growth > 0 ? '+' : '') + growth.toFixed(1).replace('.', ',') + '% к прошлому месяцу') +
+    card('Продажи по сегодня', actual, 'Прошло дней с учётом сегодня — ' + day + ' из ' + days) +
+    card('В среднем за день', Math.round(actual / day), 'По календарным дням') +
+    card('Прошлый месяц', last, monthName(previous)) + '</div>' +
+    '<div class="card">Учитываем отгрузки и полную стоимость продаж в рассрочку. Средний оборот с начала месяца умножаем на число дней в месяце. В первые дни прогноз может сильно меняться.</div>';
+}
 VIEWS.reports = () => {
+  if (UI.repTab === 'forecast') return turnoverForecast(todayISO());
   if (UI.repTab === 'month') return monthReport();
   const r = UI.repRange, orders = shipped().filter(o => inRange(o.shipDate, r));
   const byClient = {}, byDay = {}, byModel = {}, byColor = {}, byPart = {};
@@ -1273,6 +1298,23 @@ const ACT = {
     const g = +el.dataset.g;
     if (DB.cart.groups[g].items.length && !confirm('Удалить группу «' + DB.cart.groups[g].t + '» со всеми товарами?')) return;
     DB.cart.groups.splice(g, 1); DB.cart.cur = Math.max(0, Math.min(DB.cart.cur, DB.cart.groups.length - 1)); commit();
+  },
+  multiply: el => {
+    const g = +el.dataset.g;
+    modal('<h2>Умножить группу</h2><p>' + esc(DB.cart.groups[g].t) + '</p>' +
+      '<label class="fld">Сколько всего, включая исходную группу (2–100)?<input class="inp" id="copies" inputmode="numeric" value="2"></label>' +
+      '<p class="hint">Каждая копия появится в заказе отдельной группой с теми же ценами и составом.</p>' +
+      '<div class="btns"><button class="btn" data-act="modal-close">Отмена</button><button class="btn pri" data-act="repeat-group" data-g="' + g + '">Применить</button></div>');
+    $('#copies').select();
+  },
+  'repeat-group': el => {
+    const raw = $('#copies').value.trim(), n = Number(raw);
+    if (!/^\d+$/.test(raw) || n < 2 || n > 100) return toast('Введите целое число от 2 до 100');
+    const g = +el.dataset.g, cart = DB.cart;
+    cart.groups.splice(g + 1, 0, ...Array.from({ length: n - 1 }, () => clone(cart.groups[g])));
+    cart.cur = g;
+    modal('');
+    commit();
   },
   qty: el => { const it = DB.cart.groups[+el.dataset.g].items[+el.dataset.i]; it.q = Math.max(1, it.q + (+el.dataset.d)); commit(); },
   idel: el => { DB.cart.groups[+el.dataset.g].items.splice(+el.dataset.i, 1); commit(); },
@@ -1611,6 +1653,16 @@ document.addEventListener('click', e => {
 
 /* поля: изменения после ввода */
 const CH = {
+  quantity: el => {
+    const item = DB.cart.groups[+el.dataset.g].items[+el.dataset.i];
+    const raw = el.value.trim(), q = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(q) || q < 1 || q > 9999) {
+      el.value = item.q;
+      return toast('Введите целое количество от 1 до 9 999');
+    }
+    item.q = q;
+    commit();
+  },
   gtitle: el => { DB.cart.groups[+el.dataset.g].t = el.value; save(); },
   price: el => { DB.cart.groups[+el.dataset.g].items[+el.dataset.i].p = num(el.value); commit(); },
   'ck-date': el => { UI.ck.date = el.value; },
@@ -1691,6 +1743,8 @@ function rerenderKeepFocus(id) { const pos = $('#' + id).selectionStart; render(
 document.addEventListener('input', e => { const f = IN[e.target.dataset.in]; if (f) f(e.target); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#modal').innerHTML) modal('');
+  if (e.key === 'Enter' && e.target.getAttribute && e.target.getAttribute('data-ch') === 'quantity') e.target.blur();
+  if (e.key === 'Enter' && e.target.id === 'copies') $('[data-act="repeat-group"]').click();
   if (e.key === 'Enter' && e.target.id === 'ck-q') { const b = $('#ck-dd button'); if (b) b.click(); }
 });
 
@@ -2248,7 +2302,7 @@ const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', '�
 const monthName = ym => MONTHS[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4);
 const prevMonth = ym => { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return m === 1 ? (y - 1) + '-12' : y + '-' + pad(m - 1); };
 const RETAIL = '__retail';
-const repTabs = () => '<div style="margin-top:10px">' + seg(UI.repTab || 'period', 'rep-tab', [['period', 'За период'], ['month', 'По месяцам']]) + '</div>';
+const repTabs = () => '<div style="margin-top:10px">' + seg(UI.repTab || 'period', 'rep-tab', [['period', 'За период'], ['month', 'По месяцам'], ['forecast', 'Прогноз оборота']]) + '</div>';
 /* продажи по клиентам за месяц: сумма, шкафы, накладные и что именно купили */
 function monthSales(ym) {
   const by = {};
